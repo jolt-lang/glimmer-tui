@@ -80,6 +80,11 @@
 ;; --- window state ------------------------------------------------------------
 (ffi/defcfn keypad   "keypad"   [:pointer :int] :int)
 (ffi/defcfn notimeout "notimeout" [:pointer :int] :int)
+
+;; set_escdelay caps how long wgetch waits, in milliseconds, for the bytes that
+;; follow a lone ESC before giving up on an escape sequence. ncurses defaults to
+;; 1000, which is a full second of latency on every plain Escape press.
+(ffi/defcfn set-escdelay "set_escdelay" [:int] :int)
 ;; wtimeout sets how long wgetch blocks: the event loop uses a short timeout so
 ;; it can also drain work posted from other threads and notice a resize.
 (ffi/defcfn wtimeout "wtimeout" [:pointer :int] :void)
