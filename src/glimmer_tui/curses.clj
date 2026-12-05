@@ -166,9 +166,11 @@
   "How long, in ms, ncurses should wait for the bytes after an ESC. 10, which
   is tmux's default, unless ESCDELAY is set: initscr has already read a
   person's own value, and someone on a link slow enough to split a sequence
-  needs their longer wait kept."
+  needs their longer wait kept. An empty ESCDELAY counts as unset: ncurses
+  ignores it and falls back to its own 1000."
   [env]
-  (if (contains? env "ESCDELAY") nil 10))
+  (let [v (get env "ESCDELAY")]
+    (when (or (nil? v) (= "" v)) 10)))
 
 (defn- emit!
   "Write `s` straight to standard output, around ncurses rather than through it."
