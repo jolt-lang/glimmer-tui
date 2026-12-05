@@ -140,13 +140,91 @@
       (some #(= VS16 %) cps) 2
       :else (reduce max 0 (map char-width cps)))))
 
+(defn- joining?
+  "Whether code point `c` can share a cluster with the code point before it: a
+  zero-width character from 0x20 up — a combining mark, variation selector, ZWJ,
+  zero-width space, skin tone or BOM — or a regional indicator, half of a flag.
+  A control character takes no cells but never joins.
+
+  This covers every rule in `joins-previous?`: whatever follows a ZWJ joins,
+  but the ZWJ itself is one of these. So a string holding none of them has one
+  code point per cluster, each worth exactly its `char-width`, and the simple
+  walks below may answer for `clusters`.
+
+  Jolt indexes strings by code point: `count`, `nth`, `subs` and `seq` agree with
+  `clusters`, so the `(int (nth s i))` the walks feed this is a whole code point
+  — 0x1F1FA for the second half of a flag, 0x1F3FB for a skin tone — never a
+  UTF-16 surrogate half as on the JVM. Every astral character is therefore one
+  ordinary code point to them: a flag is two regional indicators and the walk
+  bails at the first, `𝐀` is one code point one cell wide, `😀` one code point
+  two cells wide that a cut at 1 drops whole. A runtime whose `nth` returned code
+  units would have to decode pairs before walking."
+  [c]
+  (or (and (zero? (char-width c)) (>= c 32))
+      (regional? c)))
+
+(defn- simple-width
+  "Cells occupied by `s`, counted code point by code point. Nil as soon as a
+  joining code point turns up, which hands the string over to `clusters`."
+  [s]
+  (loop [i 0 n (count s) w 0]
+    (if (>= i n)
+      w
+      (let [c (int (nth s i))]
+        (if (joining? c)
+          nil
+          (recur (inc i) n (+ w (char-width c))))))))
+
+(defn- simple-truncate
+  "The longest prefix of `s` fitting `cells` columns, cut code point by code
+  point. Nil at the first joining code point met at or before the cut, or right
+  after a glyph that ends exactly on it — that glyph's cluster may be wider than
+  the glyph — so that `clusters` decides instead. A glyph that straddles the cut
+  is dropped whole, and whatever joins it is dropped with it, so nothing past it
+  needs looking at."
+  [s cells]
+  (loop [i 0 used 0]
+    (if (>= i (count s))
+      s
+      (let [c (int (nth s i))]
+        (if (joining? c)
+          nil
+          (let [w (char-width c)]
+            (if (> (+ used w) cells)
+              (subs s 0 i)
+              (recur (inc i) (+ used w)))))))))
+
+(defn- simple-drop-cells
+  "`s` minus its first `cells` columns, cut code point by code point. Nil at the
+  first joining code point met before the cut or right at it (its cluster ended
+  on the cut and must go whole), or right after a glyph that straddles it (that
+  glyph is dropped whole, and `clusters` must say what joins it). A straddling
+  glyph becomes as many spaces as it left uncovered."
+  [s cells]
+  (loop [i 0 skipped 0]
+    (if (>= i (count s))
+      ""
+      (let [c (int (nth s i))]
+        (cond
+          (joining? c)        nil
+          (= skipped cells)   (subs s i)
+          :else (let [w (char-width c)]
+                  (if (<= (+ skipped w) cells)
+                    (recur (inc i) (+ skipped w))
+                    (if (and (< (inc i) (count s)) (joining? (int (nth s (inc i)))))
+                      nil
+                      ;; this glyph straddles the cut: drop it and pad the gap it left
+                      (str (apply str (repeat (- (+ skipped w) cells) " "))
+                           (subs s (inc i)))))))))))
+
 (defn width
   "Cells occupied by string `s`."
   [s]
   (let [s (or s "")]
     (if (plain-text? s)
       (count s)
-      (reduce + 0 (map cluster-width (clusters s))))))
+      (or (simple-width s)
+          (reduce + 0 (map cluster-width (clusters s)))))))
 
 (defn truncate
   "The longest prefix of `s` that fits in `cells` columns. A wide glyph that
@@ -157,15 +235,16 @@
     (cond
       ;; a character is a cell, so the cut is at the index and never mid-cluster
       (plain-text? s) (if (<= (count s) cells) s (subs s 0 (max 0 cells)))
-      (<= (width s) cells) s
       :else
-      (loop [cs (clusters s) used 0 acc []]
-        (if-let [c (first cs)]
-          (let [w (cluster-width c)]
-            (if (> (+ used w) cells)
-              (apply str acc)
-              (recur (next cs) (+ used w) (conj acc c))))
-          (apply str acc))))))
+      ;; one code point per cluster, unless a joining code point hands over
+      (or (simple-truncate s cells)
+        (loop [cs (clusters s) used 0 acc []]
+          (if-let [c (first cs)]
+            (let [w (cluster-width c)]
+              (if (> (+ used w) cells)
+                (apply str acc)
+                (recur (next cs) (+ used w) (conj acc c))))
+            (apply str acc)))))))
 
 (defn drop-cells
   "`s` with its first `cells` columns removed. A wide glyph straddling the cut is
@@ -179,18 +258,20 @@
       ;; a character is a cell, so nothing can straddle the cut
       (plain-text? s) (if (>= cells (count s)) "" (subs s cells))
       :else
-      (loop [cs (clusters s) skipped 0]
-        (cond
-          (= skipped cells) (apply str cs)
-          (empty? cs) ""
-          :else
-          (let [c (first cs)
-                w (cluster-width c)]
-            (if (<= (+ skipped w) cells)
-              (recur (next cs) (+ skipped w))
-              ;; this cluster straddles the cut: drop it and pad the gap it left
-              (str (apply str (repeat (- (+ skipped w) cells) " "))
-                   (apply str (next cs))))))))))
+      ;; one code point per cluster, unless a joining code point hands over
+      (or (simple-drop-cells s cells)
+        (loop [cs (clusters s) skipped 0]
+          (cond
+            (= skipped cells) (apply str cs)
+            (empty? cs) ""
+            :else
+            (let [c (first cs)
+                  w (cluster-width c)]
+              (if (<= (+ skipped w) cells)
+                (recur (next cs) (+ skipped w))
+                ;; this cluster straddles the cut: drop it and pad the gap it left
+                (str (apply str (repeat (- (+ skipped w) cells) " "))
+                     (apply str (next cs)))))))))))
 
 (defn pad
   "`s` truncated to `cells` and then space-padded to exactly that width, so a
