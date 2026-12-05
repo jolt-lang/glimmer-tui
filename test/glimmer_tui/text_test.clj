@@ -78,3 +78,62 @@
     (is (= "" (text/drop-cells "hello" 5)))
     (is (= "" (text/drop-cells "hello" 99)))
     (is (= "hel  " (text/pad "hel" 5)))))
+
+;; --- text that is not ASCII, code point by code point ------------------------
+
+(defn- ref-width
+  "Width the long way: every cluster measured."
+  [s]
+  (reduce + 0 (map text/cluster-width (text/clusters (or s "")))))
+
+(defn- ref-truncate [s cells]
+  (let [s (or s "")]
+    (if (<= (ref-width s) cells)
+      s
+      (loop [cs (text/clusters s) used 0 acc []]
+        (if-let [c (first cs)]
+          (let [w (text/cluster-width c)]
+            (if (> (+ used w) cells) (apply str acc) (recur (next cs) (+ used w) (conj acc c))))
+          (apply str acc))))))
+
+(defn- ref-drop-cells [s cells]
+  (let [s (or s "")]
+    (if (<= cells 0)
+      s
+      (loop [cs (text/clusters s) skipped 0]
+        (cond
+          (= skipped cells) (apply str cs)
+          (empty? cs) ""
+          :else (let [c (first cs) w (text/cluster-width c)]
+                  (if (<= (+ skipped w) cells)
+                    (recur (next cs) (+ skipped w))
+                    (str (apply str (repeat (- (+ skipped w) cells) " ")) (apply str (next cs))))))))))
+
+(def ^:private corpus
+  ;; escapes for every code point that is invisible or looks like another
+  ["hello" "日本 ok" "é" "é" "áb" "日́本" "café crème" "…" "— dash “quoted”"
+   "Look around: 세션 목록 … 120 ms → 23 ms" "한글자 한글자" "가 jamo" "→ ← ↑ ↓"
+   "👍" "👍🏽 ok" "👨‍👩‍👧 family" "🇰🇷🇯🇵" "🇰🇷🇯" "x️" "❤️ love"
+   "a​b" "﻿bom" "\u0007bell" "tab\tstop" "\u0007́"
+   "日本️語" "ok 日" "日日日日日" "αβγ δ" "Привет"])
+
+(deftest non-ascii-text-measures-as-its-clusters-do
+  (doseq [s corpus]
+    (testing (pr-str s)
+      (is (= (ref-width s) (text/width s)))
+      (doseq [n (range 0 (+ 3 (ref-width s)))]
+        (is (= (ref-truncate s n) (text/truncate s n)) (str "truncate " n))
+        (is (= (ref-drop-cells s n) (text/drop-cells s n)) (str "drop-cells " n))
+        (let [t (ref-truncate s n)]
+          (is (= (str t (apply str (repeat (max 0 (- n (ref-width t))) " "))) (text/pad s n))
+              (str "pad " n)))))))
+
+(deftest a-string-with-no-joining-code-point-is-measured-without-clusters
+  (let [simple #'text/simple-width]
+    (is (= 6 (simple "한글자")) "Hangul, two cells each")
+    (is (= 4 (simple "ok …")) "a typographic ellipsis is one")
+    (is (= 2 (simple "👍")) "an emoji with nothing joined to it")
+    (is (nil? (simple "é")) "a combining mark hands it to the clusters")
+    (is (nil? (simple "👍🏽")) "so does a skin tone")
+    (is (nil? (simple "a‍b")) "and a joiner")
+    (is (nil? (simple "🇰🇷")) "and a regional indicator")))
