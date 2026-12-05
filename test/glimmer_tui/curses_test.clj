@@ -48,3 +48,11 @@
     (is (= [[:leaveok win 0] [:wmove win 0 0] [:curs-set 0]]
            (cursor-call-log #(scr/cursor! % nil nil false)))
         "never placed, hidden at the origin")))
+
+(deftest escape-delay-is-short-unless-a-person-set-one
+  (is (= 10 (curses/escape-delay {}))
+      "a terminal writes a sequence in one go, so 10 ms is all a lone Escape costs")
+  (is (= 10 (curses/escape-delay {"TERM" "xterm-256color"}))
+      "an unrelated variable changes nothing")
+  (is (nil? (curses/escape-delay {"ESCDELAY" "2500"}))
+      "ESCDELAY in the environment means initscr read a value worth keeping"))

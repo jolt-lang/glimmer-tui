@@ -162,6 +162,14 @@
 (def ^:private mouse-mode-on "\u001b[?1000h\u001b[?1002h\u001b[?1006h") ; buttons, drag, SGR
 (def ^:private mouse-mode-off "\u001b[?1006l\u001b[?1002l\u001b[?1000l")
 
+(defn escape-delay
+  "How long, in ms, ncurses should wait for the bytes after an ESC. 10, which
+  is tmux's default, unless ESCDELAY is set: initscr has already read a
+  person's own value, and someone on a link slow enough to split a sequence
+  needs their longer wait kept."
+  [env]
+  (if (contains? env "ESCDELAY") nil 10))
+
 (defn- emit!
   "Write `s` straight to standard output, around ncurses rather than through it."
   [s]
@@ -196,6 +204,8 @@
     (c/nonl)                       ; keep Return distinguishable from newline
     (c/keypad win 1)               ; decode arrows, F-keys, KEY_RESIZE
     (c/notimeout win 0)            ; use the escape-sequence timer for ESC
+    (when-let [ms (escape-delay (System/getenv))]
+      (c/set-escdelay ms))         ; a lone Escape is a key, not a second of doubt
     (c/curs-set 0)
     (c/leaveok win 1)
     (when (c/has-colors)
