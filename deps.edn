@@ -10,8 +10,8 @@
  ;; project supplies the terminal widgets, layout, painting and the input loop,
  ;; and registers them through glimmer.backend.
  :deps {jolt-lang/glimmer {:git/url "https://github.com/jolt-lang/glimmer"
-                           :git/tag "v0.2.3"
-                           :git/sha "d5e1a3933a4fb2a67c9027f482132a53fda7eeed"}}
+                           :git/tag "v0.2.5"
+                           :git/sha "ac80cf5ba3a08a6bfbe0d459a843a55ed7b2b025"}}
 
  ;; ncurses with wide-character support, bound natively via jolt.ffi.
  ;;
